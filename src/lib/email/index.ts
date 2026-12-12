@@ -14,15 +14,24 @@ export interface EmailSender {
   send(message: EmailMessage): Promise<void>;
 }
 
-/** Development: logs the email and writes it to .mail/ so links can be opened. */
+/**
+ * Development/test systems: logs the email (with its plain-text body, so links can be read
+ * from server logs) and, where the filesystem is writable, saves it to .mail/.
+ * On read-only hosts such as Vercel only the log is written.
+ */
 export class ConsoleEmailSender implements EmailSender {
   async send(message: EmailMessage): Promise<void> {
-    const dir = path.resolve(process.cwd(), ".mail");
-    await mkdir(dir, { recursive: true });
-    const safeTo = message.to.replace(/[^a-z0-9@._-]/gi, "_");
-    const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}_${safeTo}.html`);
-    await writeFile(file, `<!-- To: ${message.to} | Subject: ${message.subject} -->\n${message.html}`);
-    logger.info({ to: message.to, subject: message.subject, file }, "email (console transport)");
+    let file: string | undefined;
+    try {
+      const dir = path.resolve(process.cwd(), ".mail");
+      await mkdir(dir, { recursive: true });
+      const safeTo = message.to.replace(/[^a-z0-9@._-]/gi, "_");
+      file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}_${safeTo}.html`);
+      await writeFile(file, `<!-- To: ${message.to} | Subject: ${message.subject} -->\n${message.html}`);
+    } catch {
+      file = undefined;
+    }
+    logger.info({ to: message.to, subject: message.subject, file, text: message.text }, "email (console transport)");
   }
 }
 

@@ -2,6 +2,7 @@ import { hash, verify } from "@node-rs/argon2";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
+import { appUrl } from "@/lib/app-url";
 import { appDb } from "@/lib/db/client";
 import { getEmailSender } from "@/lib/email";
 import { resetPasswordMessage, verifyEmailMessage } from "@/lib/email/templates";
@@ -11,7 +12,7 @@ const ARGON2 = { memoryCost: 19_456, timeCost: 2, parallelism: 1 } as const;
 
 export const auth = betterAuth({
   appName: process.env.APP_NAME ?? "Prisink ERP",
-  baseURL: process.env.BETTER_AUTH_URL,
+  baseURL: process.env.BETTER_AUTH_URL ?? appUrl(),
   secret: process.env.BETTER_AUTH_SECRET,
   database: prismaAdapter(appDb, { provider: "postgresql" }),
   emailAndPassword: {

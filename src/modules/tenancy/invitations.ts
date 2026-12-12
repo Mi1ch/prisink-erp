@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { MembershipRole, PrismaClient } from "@prisma/client";
 import type { z } from "zod";
+import { appUrl } from "@/lib/app-url";
 import { platformDb } from "@/lib/db/platform";
 import type { Tx } from "@/lib/db/tenant";
 import { getEmailSender } from "@/lib/email";
@@ -24,7 +25,7 @@ export function hashToken(token: string): string {
 }
 
 function inviteUrl(token: string): string {
-  return `${process.env.APP_URL ?? "http://localhost:3000"}/invite/${token}`;
+  return `${appUrl()}/invite/${token}`;
 }
 
 interface InviteContext extends Actor {
