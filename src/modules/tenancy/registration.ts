@@ -82,7 +82,8 @@ export async function registerBusiness(
       entityId: input.businessId,
       after: { name: input.name, taxRegime: input.taxRegime },
     });
-  });
+    // ~40 statements: allow for a hosted database with ~100 ms round trips.
+  }, { timeout: 60_000, maxWait: 10_000 });
 
   return { businessId: input.businessId, created: true };
 }
