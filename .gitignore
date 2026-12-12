@@ -1,0 +1,21 @@
+node_modules/
+.next/
+out/
+build/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+next-env.d.ts
+
+# local data
+.pgdata/
+.pgdata-test/
+.storage/
+.mail/
+
+# env
+.env
+.env.local
+.env.*.local
+!.env.example

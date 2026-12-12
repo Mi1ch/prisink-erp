@@ -1,0 +1,42 @@
+# Local development services. Run the app itself with `npm run dev` (or uncomment app/worker).
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: prisink_erp
+      ERP_APP_DB_PASSWORD: ${ERP_APP_DB_PASSWORD:-erp_app_dev_password}
+    ports: ["5433:5432"] # 5433 on the host avoids clashing with a locally installed Postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres-init.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports: ["9000:9000", "9001:9001"]
+    volumes:
+      - miniodata:/data
+
+  mailpit:
+    image: axllent/mailpit:v1.24
+    ports: ["1025:1025", "8025:8025"]
+
+  # app:
+  #   build: .
+  #   env_file: .env
+  #   ports: ["3000:3000"]
+  #   depends_on: [postgres, minio, mailpit]
+  # worker:
+  #   build: .
+  #   env_file: .env
+  #   command: ["npm", "run", "worker"]
+  #   depends_on: [postgres]
+
+volumes:
+  pgdata:
+  miniodata:

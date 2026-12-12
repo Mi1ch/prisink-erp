@@ -1,0 +1,142 @@
+﻿@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: var(--font-sans);
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/*
+ * Prisink brand. Logo colours (approximate, re-sample from /public/brand/logo.png):
+ *   green #5bbf3a, orange #f28c1a, blue #1e6fd9.
+ * Buttons use a darker green (#2b7d27, 5.2:1 with white) so text meets WCAG AA;
+ * the logo green, orange and blue are used for rings, highlights and charts.
+ */
+:root {
+    --brand-green: #5bbf3a;
+    --brand-orange: #f28c1a;
+    --brand-blue: #1e6fd9;
+
+    --background: #ffffff;
+    --foreground: #1b2420;
+    --card: #ffffff;
+    --card-foreground: #1b2420;
+    --popover: #ffffff;
+    --popover-foreground: #1b2420;
+    --primary: #2b7d27;
+    --primary-foreground: #ffffff;
+    --secondary: #eef4ec;
+    --secondary-foreground: #1f4d1c;
+    --muted: #f3f5f2;
+    --muted-foreground: #5f6b64;
+    --accent: #fff1e0;
+    --accent-foreground: #7a3f00;
+    --destructive: #c4321f;
+    --border: #e1e6df;
+    --input: #d5dcd2;
+    --ring: #5bbf3a;
+    --chart-1: #5bbf3a;
+    --chart-2: #1e6fd9;
+    --chart-3: #f28c1a;
+    --chart-4: #2b7d27;
+    --chart-5: #8a5cd6;
+    --radius: 0.625rem;
+    --sidebar: #f7f9f6;
+    --sidebar-foreground: #1b2420;
+    --sidebar-primary: #2b7d27;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #e7f1e4;
+    --sidebar-accent-foreground: #1f4d1c;
+    --sidebar-border: #e1e6df;
+    --sidebar-ring: #5bbf3a;
+}
+
+.dark {
+    --background: #111614;
+    --foreground: #eef2ee;
+    --card: #182019;
+    --card-foreground: #eef2ee;
+    --popover: #182019;
+    --popover-foreground: #eef2ee;
+    --primary: #6fcf4e;
+    --primary-foreground: #0d1a0b;
+    --secondary: #223024;
+    --secondary-foreground: #e3efe0;
+    --muted: #1f2722;
+    --muted-foreground: #a3ada6;
+    --accent: #3a2a14;
+    --accent-foreground: #ffd2a1;
+    --destructive: #f26b5b;
+    --border: rgb(255 255 255 / 10%);
+    --input: rgb(255 255 255 / 15%);
+    --ring: #5bbf3a;
+    --chart-1: #6fcf4e;
+    --chart-2: #5b9cf0;
+    --chart-3: #f5a54a;
+    --chart-4: #9be07f;
+    --chart-5: #b394ea;
+    --sidebar: #141a16;
+    --sidebar-foreground: #eef2ee;
+    --sidebar-primary: #6fcf4e;
+    --sidebar-primary-foreground: #0d1a0b;
+    --sidebar-accent: #223024;
+    --sidebar-accent-foreground: #e3efe0;
+    --sidebar-border: rgb(255 255 255 / 10%);
+    --sidebar-ring: #5bbf3a;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    }
+  button:not(:disabled), [role="button"]:not(:disabled) {
+    cursor: pointer;
+    }
+  html {
+    @apply font-sans;
+    }
+}

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Prisink">
+  <!-- Placeholder mark in the Prisink colours. Replace with the official logo file. -->
+  <path d="M10 56V30a18 18 0 0 1 18-18" fill="none" stroke="#1e6fd9" stroke-width="8" stroke-linecap="round"/>
+  <path d="M34 8a24 24 0 0 1 20 34" fill="none" stroke="#f28c1a" stroke-width="7" stroke-linecap="round"/>
+  <path d="M42 18 26 40a8 8 0 1 0 12 2l6-20" fill="none" stroke="#5bbf3a" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M36 14h10v10" fill="none" stroke="#5bbf3a" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

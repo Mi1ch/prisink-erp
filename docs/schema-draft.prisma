@@ -1,0 +1,1908 @@
+// =============================================================================
+// Prisink ERP — Prisma schema DRAFT (for review, not yet in use)
+// =============================================================================
+// Conventions (see docs/PHASE_0_PROPOSAL.md for the reasoning):
+// - Money amounts: BigInt in ngwee. Unit costs: Decimal(18,4) ZMW. Quantities: Decimal(14,3).
+// - Every business-owned table has `businessId` and `@@unique([businessId, id])`.
+// - Relations between business-owned tables are composite: (businessId, xxxId) -> (businessId, id),
+//   so a row can never reference another tenant's row. Tables with no required composite parent
+//   relate to Business directly.
+// - Optional composite relations use onDelete: Restrict (SetNull would null businessId).
+//   Nothing that affects money or stock is hard-deleted anyway.
+// - `createdById` / `*ById` user references are plain text columns (user ids from Better Auth);
+//   the audit log is the authoritative record of who did what.
+// - Business-date fields (@db.Date) hold the Africa/Lusaka calendar date. Timestamps are UTC.
+// - CHECK constraints, triggers, partial indexes and RLS policies live in raw SQL migrations
+//   (listed in the proposal, §3.4).
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// ENUMS
+// =============================================================================
+
+enum MembershipRole {
+  OWNER
+  MANAGER
+  CASHIER
+  ACCOUNTANT
+}
+
+enum MembershipStatus {
+  ACTIVE
+  DEACTIVATED
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum TaxRegime {
+  VAT
+  TURNOVER_TAX
+  NONE
+}
+
+enum PriceEntryMode {
+  TAX_INCLUSIVE
+  TAX_EXCLUSIVE
+}
+
+enum TaxKind {
+  VAT_STANDARD
+  VAT_ZERO_RATED
+  VAT_EXEMPT
+  TURNOVER_TAX
+}
+
+enum DocumentType {
+  QUOTE
+  INVOICE
+  CASH_SALE
+  CREDIT_NOTE
+  CUSTOMER_RECEIPT
+  PURCHASE_ORDER
+  GOODS_RECEIPT
+  SUPPLIER_BILL
+  SUPPLIER_PAYMENT
+  EXPENSE
+  STOCK_ADJUSTMENT
+  STOCK_TRANSFER
+  TILL_SESSION
+  MONEY_TRANSFER
+  EQUITY_TRANSACTION
+  JOURNAL
+}
+
+enum PostingStatus {
+  POSTED
+  VOID
+}
+
+enum ProductType {
+  STOCK
+  SERVICE
+}
+
+enum StockMovementType {
+  OPENING
+  PURCHASE_RECEIPT
+  SALE
+  SALE_RETURN
+  ADJUSTMENT
+  TRANSFER_OUT
+  TRANSFER_IN
+  REVERSAL
+}
+
+enum AdjustmentReason {
+  OPENING_STOCK
+  DAMAGED
+  EXPIRED
+  COUNT_CORRECTION
+  THEFT
+  OTHER
+}
+
+enum SalesDocumentType {
+  QUOTE
+  INVOICE
+  CASH_SALE
+  CREDIT_NOTE
+}
+
+enum SalesDocumentStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  CONVERTED // quotes only
+  VOID
+}
+
+enum FiscalStatus {
+  NOT_REQUIRED
+  PENDING
+  SUBMITTED
+  ACCEPTED
+  FAILED
+}
+
+enum TillSessionStatus {
+  OPEN
+  CLOSED
+}
+
+enum TillCashEventType {
+  CASH_DROP
+  FLOAT_TOP_UP
+}
+
+enum ApprovalType {
+  DISCOUNT_OVER_LIMIT
+  PRICE_OVERRIDE
+  CREDIT_LIMIT_EXCEEDED
+  VOID_DOCUMENT
+  SALES_RETURN
+  NEGATIVE_STOCK
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  SENT
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+enum SupplierBillStatus {
+  POSTED
+  PARTIALLY_PAID
+  PAID
+  VOID
+}
+
+enum RecurrenceInterval {
+  WEEKLY
+  MONTHLY
+}
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+// Accounts the posting engine needs to find by role rather than by code.
+enum SystemAccount {
+  ACCOUNTS_RECEIVABLE
+  INVENTORY
+  ACCOUNTS_PAYABLE
+  GOODS_RECEIVED_NOT_BILLED
+  VAT_OUTPUT
+  VAT_INPUT
+  TURNOVER_TAX_PAYABLE
+  OWNERS_EQUITY
+  OWNERS_DRAWINGS
+  OPENING_BALANCE_EQUITY
+  RETAINED_EARNINGS
+  SALES_REVENUE
+  SALES_RETURNS
+  DISCOUNTS_GIVEN
+  COST_OF_GOODS_SOLD
+  STOCK_SHRINKAGE
+  CASH_OVER_SHORT
+  PAYMENT_CHARGES
+  CUSTOMER_CREDIT // customer prepayments / unallocated receipts
+}
+
+enum JournalSourceType {
+  SALES_DOCUMENT
+  CUSTOMER_PAYMENT
+  GOODS_RECEIPT
+  SUPPLIER_BILL
+  SUPPLIER_PAYMENT
+  EXPENSE
+  STOCK_ADJUSTMENT
+  TILL_SESSION
+  TILL_CASH_EVENT
+  MONEY_TRANSFER
+  EQUITY_TRANSACTION
+  OPENING_BALANCE
+  MANUAL
+  YEAR_END_CLOSE
+}
+
+enum MoneyAccountKind {
+  CASH
+  MOBILE_MONEY
+  BANK
+  CARD
+}
+
+enum EquityTransactionType {
+  CAPITAL_INJECTION
+  DRAWING
+}
+
+enum ReconciliationStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum AuditActorType {
+  USER
+  PLATFORM_ADMIN
+  SYSTEM
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  VOID
+  APPROVE
+  REJECT
+  LOCK_PERIOD
+  CLOSE_YEAR
+  TENANT_ACCESS
+}
+
+enum IdempotencyStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  GRACE
+  READ_ONLY
+  SUSPENDED
+}
+
+// Fixed in code because features are gated on it; names, prices and dependencies are data.
+enum ModuleCode {
+  CORE // dashboard, settings, users, products catalogue, customers — always included
+  SALES // Quick Sale, tills, quotes, invoices, payments, returns
+  INVENTORY // stock tracking, locations, batches, adjustments, transfers, CSV import
+  PURCHASES // suppliers, POs, goods received, bills, supplier payments
+  EXPENSES
+  ACCOUNTING // money accounts, manual journals, reconciliation, financial & tax reports
+}
+
+enum SubscriptionModuleSource {
+  CORE
+  BUNDLE
+  ADD_ON
+  TRIAL
+}
+
+enum SubscriptionInvoiceLineKind {
+  BUNDLE
+  MODULE
+  EXTRA_USERS
+  TERM_DISCOUNT
+  MANUAL_DISCOUNT
+  PRORATION
+}
+
+enum SubscriptionInvoiceStatus {
+  OPEN
+  PAID
+  VOID
+}
+
+enum ProviderPaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum PaymentChannel {
+  MTN_MOMO
+  AIRTEL_MONEY
+  CARD
+  MANUAL
+}
+
+// =============================================================================
+// AUTH (Better Auth core tables — regenerate with the Better Auth CLI and
+// merge the extra fields marked "app:")
+// =============================================================================
+
+model User {
+  id            String   @id
+  name          String
+  email         String   @unique
+  emailVerified Boolean  @default(false)
+  image         String?
+  phone         String? // app: for future phone/OTP login
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  sessions        Session[]
+  accounts        Account[]
+  memberships     Membership[]
+  invitationsSent Invitation[]   @relation("InvitedBy")
+  platformAdmin   PlatformAdmin?
+}
+
+model Session {
+  id               String   @id
+  token            String   @unique
+  expiresAt        DateTime
+  ipAddress        String?
+  userAgent        String?
+  userId           String
+  activeBusinessId String?  @db.Uuid // app: business switcher
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// Better Auth "account" = login method (password hash lives here). Not a ledger account.
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+// =============================================================================
+// TENANCY, PERMISSIONS, PLATFORM PLUMBING
+// =============================================================================
+
+model Business {
+  id                      String         @id @default(uuid(7)) @db.Uuid
+  name                    String
+  tradingName             String?
+  tpin                    String?
+  phone                   String?
+  email                   String?
+  address                 String?
+  industry                String?
+  logoKey                 String? // object-storage key
+  currency                String         @default("ZMW")
+  timezone                String         @default("Africa/Lusaka")
+  taxRegime               TaxRegime
+  priceEntryMode          PriceEntryMode @default(TAX_INCLUSIVE)
+  financialYearStartMonth Int            @default(1) // 1 = January
+  lastActivityAt          DateTime?
+  createdAt               DateTime       @default(now())
+  updatedAt               DateTime       @updatedAt
+
+  settings           BusinessSettings?
+  subscription       Subscription?
+  memberships        Membership[]
+  invitations        Invitation[]
+  rolePolicies       RolePolicy[]
+  documentSequences  DocumentSequence[]
+  idempotencyKeys    IdempotencyKey[]
+  auditLogs          AuditLog[]
+  storedFiles        StoredFile[]
+  locations          Location[]
+  taxRates           TaxRate[]
+  productCategories  ProductCategory[]
+  customers          Customer[]
+  suppliers          Supplier[]
+  ledgerAccounts     LedgerAccount[]
+  journalEntries     JournalEntry[]
+  financialYears     FinancialYear[]
+  approvals          Approval[]
+  tenantAccessGrants TenantAccessGrant[]
+}
+
+model BusinessSettings {
+  businessId         String    @id @db.Uuid
+  allowNegativeStock Boolean   @default(false)
+  expiryWarningDays  Int       @default(60)
+  receiptFooter      String?
+  lockedThrough      DateTime? @db.Date // period lock: no postings dated on/before this
+  updatedAt          DateTime  @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id])
+}
+
+model Membership {
+  id              String           @id @default(uuid(7)) @db.Uuid
+  businessId      String           @db.Uuid
+  userId          String
+  role            MembershipRole
+  status          MembershipStatus @default(ACTIVE)
+  allLocations    Boolean          @default(true)
+  approvalPinHash String? // Manager/Owner PIN for on-device approvals
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  business  Business             @relation(fields: [businessId], references: [id])
+  user      User                 @relation(fields: [userId], references: [id])
+  locations MembershipLocation[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, userId])
+  @@index([userId])
+}
+
+// Only used when Membership.allLocations = false.
+model MembershipLocation {
+  businessId   String @db.Uuid
+  membershipId String @db.Uuid
+  locationId   String @db.Uuid
+
+  membership Membership @relation(fields: [businessId, membershipId], references: [businessId, id], onDelete: Cascade)
+  location   Location   @relation(fields: [businessId, locationId], references: [businessId, id])
+
+  @@id([membershipId, locationId])
+}
+
+model Invitation {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  businessId   String           @db.Uuid
+  email        String
+  role         MembershipRole
+  allLocations Boolean          @default(true)
+  locationIds  String[]         @db.Uuid
+  tokenHash    String           @unique
+  status       InvitationStatus @default(PENDING)
+  invitedById  String
+  expiresAt    DateTime
+  acceptedAt   DateTime?
+  createdAt    DateTime         @default(now())
+
+  business  Business @relation(fields: [businessId], references: [id])
+  invitedBy User     @relation("InvitedBy", fields: [invitedById], references: [id])
+
+  @@unique([businessId, id])
+  @@index([businessId, email])
+}
+
+// Per-role limits configurable by the Owner (the action→role matrix itself is in code).
+model RolePolicy {
+  businessId         String         @db.Uuid
+  role               MembershipRole
+  maxDiscountPercent Decimal        @default(0) @db.Decimal(5, 2)
+  canOverridePrice   Boolean        @default(false)
+
+  business Business @relation(fields: [businessId], references: [id])
+
+  @@id([businessId, role])
+}
+
+// Gap-free numbering: row is locked (SELECT ... FOR UPDATE) inside the posting transaction.
+model DocumentSequence {
+  businessId   String       @db.Uuid
+  documentType DocumentType
+  prefix       String
+  nextNumber   Int          @default(1)
+  padding      Int          @default(6)
+
+  business Business @relation(fields: [businessId], references: [id])
+
+  @@id([businessId, documentType])
+}
+
+model IdempotencyKey {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  businessId  String            @db.Uuid
+  key         String // generated by the client per submit
+  operation   String // e.g. "sales.postCashSale"
+  requestHash String // same key + different payload => reject
+  status      IdempotencyStatus @default(IN_PROGRESS)
+  resultType  String?
+  resultId    String?
+  createdAt   DateTime          @default(now())
+  completedAt DateTime?
+
+  business Business @relation(fields: [businessId], references: [id])
+
+  @@unique([businessId, key])
+  @@index([createdAt]) // cleanup job
+}
+
+// Append-only (UPDATE/DELETE revoked for the app role in SQL).
+model AuditLog {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  businessId  String?        @db.Uuid // null for platform-level events
+  actorType   AuditActorType
+  actorUserId String?
+  action      AuditAction
+  entityType  String
+  entityId    String?
+  reason      String?
+  before      Json?
+  after       Json?
+  ipAddress   String?
+  createdAt   DateTime       @default(now())
+
+  business Business? @relation(fields: [businessId], references: [id])
+
+  @@index([businessId, createdAt])
+  @@index([businessId, entityType, entityId])
+}
+
+model StoredFile {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  businessId   String   @db.Uuid
+  storageKey   String   @unique
+  contentType  String
+  sizeBytes    Int
+  originalName String?
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  business Business  @relation(fields: [businessId], references: [id])
+  expenses Expense[]
+
+  @@unique([businessId, id])
+}
+
+// Cross-cutting manager approvals (discounts, voids, credit limit, returns...).
+model Approval {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  businessId    String         @db.Uuid
+  type          ApprovalType
+  status        ApprovalStatus @default(PENDING)
+  requestedById String
+  decidedById   String?
+  decidedAt     DateTime?
+  reason        String?
+  entityType    String
+  entityId      String?
+  details       Json?
+  createdAt     DateTime       @default(now())
+
+  business Business @relation(fields: [businessId], references: [id])
+
+  @@unique([businessId, id])
+  @@index([businessId, entityType, entityId])
+}
+
+// =============================================================================
+// LOCATIONS, TAX, PRODUCTS, INVENTORY
+// =============================================================================
+
+model Location {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  businessId String   @db.Uuid
+  name       String
+  address    String?
+  isDefault  Boolean  @default(false)
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+
+  business            Business             @relation(fields: [businessId], references: [id])
+  membershipLocations MembershipLocation[]
+  stockLevels         StockLevel[]
+  batchStockLevels    BatchStockLevel[]
+  stockMovements      StockMovement[]
+  stockAdjustments    StockAdjustment[]
+  transfersOut        StockTransfer[]      @relation("TransferFrom")
+  transfersIn         StockTransfer[]      @relation("TransferTo")
+  salesDocuments      SalesDocument[]
+  tillSessions        TillSession[]
+  purchaseOrders      PurchaseOrder[]
+  goodsReceipts       GoodsReceipt[]
+  moneyAccounts       MoneyAccount[]
+  journalLines        JournalLine[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, name])
+}
+
+model TaxRate {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  businessId String   @db.Uuid
+  name       String // e.g. "VAT 16%", "Zero-rated", "Exempt"
+  kind       TaxKind
+  rate       Decimal  @db.Decimal(7, 4)
+  isDefault  Boolean  @default(false)
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+
+  business Business  @relation(fields: [businessId], references: [id])
+  products Product[]
+
+  @@unique([businessId, id])
+}
+
+model ProductCategory {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  businessId String  @db.Uuid
+  name       String
+  active     Boolean @default(true)
+
+  business Business  @relation(fields: [businessId], references: [id])
+  products Product[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, name])
+}
+
+model Product {
+  id           String      @id @default(uuid(7)) @db.Uuid
+  businessId   String      @db.Uuid
+  type         ProductType @default(STOCK)
+  name         String
+  sku          String?
+  barcode      String?
+  categoryId   String?     @db.Uuid
+  unit         String      @default("each")
+  sellingPrice BigInt // ngwee, in the business's price entry mode
+  costPrice    Decimal     @default(0) @db.Decimal(18, 4) // last/standard cost entered by user
+  averageCost  Decimal     @default(0) @db.Decimal(18, 4) // weighted average, maintained by postings
+  taxRateId    String      @db.Uuid
+  reorderLevel Decimal?    @db.Decimal(14, 3)
+  trackBatches Boolean     @default(false)
+  active       Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  category ProductCategory? @relation(fields: [businessId, categoryId], references: [businessId, id], onDelete: Restrict)
+  taxRate  TaxRate          @relation(fields: [businessId, taxRateId], references: [businessId, id])
+
+  units                ProductUnit[]
+  batches              Batch[]
+  stockLevels          StockLevel[]
+  stockMovements       StockMovement[]
+  stockAdjustmentLines StockAdjustmentLine[]
+  stockTransferLines   StockTransferLine[]
+  salesDocumentLines   SalesDocumentLine[]
+  purchaseOrderLines   PurchaseOrderLine[]
+  goodsReceiptLines    GoodsReceiptLine[]
+  supplierBillLines    SupplierBillLine[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, sku])
+  @@unique([businessId, barcode])
+  @@index([businessId, name])
+}
+
+// Extra selling/purchasing units, e.g. Carton = 24 x base unit. Stock is always held in the
+// product's base unit (Product.unit: factor 1, price Product.sellingPrice).
+// Barcodes must be unique across Product and ProductUnit within a business (checked in service).
+model ProductUnit {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  businessId   String   @db.Uuid
+  productId    String   @db.Uuid
+  name         String // "Carton", "Pack of 6"
+  factor       Decimal  @db.Decimal(14, 3) // base units per this unit (> 1)
+  sellingPrice BigInt // ngwee for one of this unit
+  barcode      String?
+  canSell      Boolean  @default(true)
+  canPurchase  Boolean  @default(true)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  product            Product             @relation(fields: [businessId, productId], references: [businessId, id])
+  salesDocumentLines SalesDocumentLine[]
+  purchaseOrderLines PurchaseOrderLine[]
+  goodsReceiptLines  GoodsReceiptLine[]
+  supplierBillLines  SupplierBillLine[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, productId, name])
+  @@unique([businessId, barcode])
+}
+
+model Batch {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  businessId  String    @db.Uuid
+  productId   String    @db.Uuid
+  batchNumber String
+  expiryDate  DateTime? @db.Date
+  createdAt   DateTime  @default(now())
+
+  product Product @relation(fields: [businessId, productId], references: [businessId, id])
+
+  batchStockLevels     BatchStockLevel[]
+  stockMovements       StockMovement[]
+  stockAdjustmentLines StockAdjustmentLine[]
+  stockTransferLines   StockTransferLine[]
+  goodsReceiptLines    GoodsReceiptLine[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, productId, batchNumber])
+  @@index([businessId, expiryDate])
+}
+
+// Current quantity per product per location. Updated in the same transaction as every
+// StockMovement; locked with SELECT ... FOR UPDATE for negative-stock checks.
+model StockLevel {
+  businessId String   @db.Uuid
+  productId  String   @db.Uuid
+  locationId String   @db.Uuid
+  quantity   Decimal  @default(0) @db.Decimal(14, 3)
+  updatedAt  DateTime @updatedAt
+
+  product  Product  @relation(fields: [businessId, productId], references: [businessId, id])
+  location Location @relation(fields: [businessId, locationId], references: [businessId, id])
+
+  @@id([businessId, productId, locationId])
+}
+
+// Same, per batch, for batch-tracked products (sum over batches = StockLevel.quantity).
+model BatchStockLevel {
+  businessId String   @db.Uuid
+  batchId    String   @db.Uuid
+  locationId String   @db.Uuid
+  quantity   Decimal  @default(0) @db.Decimal(14, 3)
+  updatedAt  DateTime @updatedAt
+
+  batch    Batch    @relation(fields: [businessId, batchId], references: [businessId, id])
+  location Location @relation(fields: [businessId, locationId], references: [businessId, id])
+
+  @@id([businessId, batchId, locationId])
+}
+
+// Append-only stock ledger. Exactly one source FK is set (CHECK in SQL), except OPENING/REVERSAL.
+model StockMovement {
+  id                    String            @id @default(uuid(7)) @db.Uuid
+  businessId            String            @db.Uuid
+  type                  StockMovementType
+  productId             String            @db.Uuid
+  locationId            String            @db.Uuid
+  batchId               String?           @db.Uuid
+  quantity              Decimal           @db.Decimal(14, 3) // signed: + in, - out
+  unitCost              Decimal           @db.Decimal(18, 4) // cost used for valuation/COGS
+  occurredAt            DateTime
+  salesDocumentLineId   String?           @db.Uuid
+  goodsReceiptLineId    String?           @db.Uuid
+  stockAdjustmentLineId String?           @db.Uuid
+  stockTransferLineId   String?           @db.Uuid
+  reversesMovementId    String?           @db.Uuid
+  createdById           String
+  createdAt             DateTime          @default(now())
+
+  product             Product              @relation(fields: [businessId, productId], references: [businessId, id])
+  location            Location             @relation(fields: [businessId, locationId], references: [businessId, id])
+  batch               Batch?               @relation(fields: [businessId, batchId], references: [businessId, id], onDelete: Restrict)
+  salesDocumentLine   SalesDocumentLine?   @relation(fields: [businessId, salesDocumentLineId], references: [businessId, id], onDelete: Restrict)
+  goodsReceiptLine    GoodsReceiptLine?    @relation(fields: [businessId, goodsReceiptLineId], references: [businessId, id], onDelete: Restrict)
+  stockAdjustmentLine StockAdjustmentLine? @relation(fields: [businessId, stockAdjustmentLineId], references: [businessId, id], onDelete: Restrict)
+  stockTransferLine   StockTransferLine?   @relation(fields: [businessId, stockTransferLineId], references: [businessId, id], onDelete: Restrict)
+  reversesMovement    StockMovement?       @relation("MovementReversal", fields: [businessId, reversesMovementId], references: [businessId, id], onDelete: Restrict)
+  reversedBy          StockMovement[]      @relation("MovementReversal")
+
+  @@unique([businessId, id])
+  @@index([businessId, productId, locationId, occurredAt])
+  @@index([businessId, occurredAt])
+}
+
+// Adjustments, including opening stock (reason OPENING_STOCK, from wizard or CSV import).
+model StockAdjustment {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  businessId  String           @db.Uuid
+  number      String
+  locationId  String           @db.Uuid
+  reason      AdjustmentReason
+  note        String?
+  status      PostingStatus    @default(POSTED)
+  occurredAt  DateTime
+  createdById String
+  createdAt   DateTime         @default(now())
+  voidedAt    DateTime?
+  voidedById  String?
+  voidReason  String?
+
+  location Location              @relation(fields: [businessId, locationId], references: [businessId, id])
+  lines    StockAdjustmentLine[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, number])
+}
+
+model StockAdjustmentLine {
+  id             String  @id @default(uuid(7)) @db.Uuid
+  businessId     String  @db.Uuid
+  adjustmentId   String  @db.Uuid
+  productId      String  @db.Uuid
+  batchId        String? @db.Uuid
+  quantityChange Decimal @db.Decimal(14, 3) // signed
+  unitCost       Decimal @db.Decimal(18, 4)
+
+  adjustment StockAdjustment @relation(fields: [businessId, adjustmentId], references: [businessId, id])
+  product    Product         @relation(fields: [businessId, productId], references: [businessId, id])
+  batch      Batch?          @relation(fields: [businessId, batchId], references: [businessId, id], onDelete: Restrict)
+  movements  StockMovement[]
+
+  @@unique([businessId, id])
+}
+
+// MVP: transfers are instant (no in-transit state).
+model StockTransfer {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  businessId     String        @db.Uuid
+  number         String
+  fromLocationId String        @db.Uuid
+  toLocationId   String        @db.Uuid
+  note           String?
+  status         PostingStatus @default(POSTED)
+  occurredAt     DateTime
+  createdById    String
+  createdAt      DateTime      @default(now())
+  voidedAt       DateTime?
+  voidedById     String?
+  voidReason     String?
+
+  fromLocation Location            @relation("TransferFrom", fields: [businessId, fromLocationId], references: [businessId, id])
+  toLocation   Location            @relation("TransferTo", fields: [businessId, toLocationId], references: [businessId, id])
+  lines        StockTransferLine[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, number])
+}
+
+model StockTransferLine {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  businessId String  @db.Uuid
+  transferId String  @db.Uuid
+  productId  String  @db.Uuid
+  batchId    String? @db.Uuid
+  quantity   Decimal @db.Decimal(14, 3)
+
+  transfer  StockTransfer   @relation(fields: [businessId, transferId], references: [businessId, id])
+  product   Product         @relation(fields: [businessId, productId], references: [businessId, id])
+  batch     Batch?          @relation(fields: [businessId, batchId], references: [businessId, id], onDelete: Restrict)
+  movements StockMovement[]
+
+  @@unique([businessId, id])
+}
+
+// =============================================================================
+// CUSTOMERS & SALES
+// =============================================================================
+
+model Customer {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  businessId         String    @db.Uuid
+  name               String
+  phone              String?
+  email              String?
+  tpin               String?
+  address            String?
+  creditAllowed      Boolean   @default(false)
+  creditLimit        BigInt? // ngwee; null with creditAllowed = no limit
+  isWalkIn           Boolean   @default(false) // one per business (partial unique index in SQL)
+  openingBalance     BigInt    @default(0)
+  openingBalanceDate DateTime? @db.Date
+  active             Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  business       Business          @relation(fields: [businessId], references: [id])
+  salesDocuments SalesDocument[]
+  payments       CustomerPayment[]
+  journalLines   JournalLine[]
+
+  @@unique([businessId, id])
+  @@index([businessId, name])
+  @@index([businessId, phone])
+}
+
+// One table for quotes, credit invoices, cash sales (Quick Sale) and credit notes.
+// Totals are denormalised and written in the same transaction as the lines.
+model SalesDocument {
+  id                 String              @id @default(uuid(7)) @db.Uuid
+  businessId         String              @db.Uuid
+  type               SalesDocumentType
+  number             String? // assigned on issue; null while DRAFT
+  status             SalesDocumentStatus @default(DRAFT)
+  customerId         String              @db.Uuid
+  locationId         String              @db.Uuid
+  tillSessionId      String?             @db.Uuid
+  salespersonId      String
+  issueDate          DateTime?           @db.Date
+  dueDate            DateTime?           @db.Date // invoices
+  validUntil         DateTime?           @db.Date // quotes
+  priceEntryMode     PriceEntryMode // snapshot of business setting
+  documentDiscount   BigInt              @default(0) // total-level discount, allocated pro-rata to lines
+  subtotal           BigInt              @default(0) // sum of line net amounts
+  discountTotal      BigInt              @default(0)
+  taxTotal           BigInt              @default(0)
+  total              BigInt              @default(0)
+  amountAllocated    BigInt              @default(0) // payments + credit notes applied
+  notes              String?
+  convertedFromId    String?             @db.Uuid // quote -> invoice
+  originalDocumentId String?             @db.Uuid // credit note -> invoice / cash sale
+  createdById        String
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  voidedAt           DateTime?
+  voidedById         String?
+  voidReason         String?
+
+  // ZRA Smart Invoice readiness (no-op FiscalProvider in MVP)
+  fiscalStatus        FiscalStatus @default(NOT_REQUIRED)
+  fiscalInvoiceNumber String?
+  fiscalSignature     String?
+  fiscalQrPayload     String?
+  fiscalPayload       Json?
+  fiscalSubmittedAt   DateTime?
+  fiscalError         String?
+
+  customer         Customer       @relation(fields: [businessId, customerId], references: [businessId, id])
+  location         Location       @relation(fields: [businessId, locationId], references: [businessId, id])
+  tillSession      TillSession?   @relation(fields: [businessId, tillSessionId], references: [businessId, id], onDelete: Restrict)
+  convertedFrom    SalesDocument? @relation("QuoteConversion", fields: [businessId, convertedFromId], references: [businessId, id], onDelete: Restrict)
+  originalDocument SalesDocument? @relation("CreditNoteOf", fields: [businessId, originalDocumentId], references: [businessId, id], onDelete: Restrict)
+
+  lines               SalesDocumentLine[]
+  convertedTo         SalesDocument[]     @relation("QuoteConversion")
+  creditNotes         SalesDocument[]     @relation("CreditNoteOf")
+  allocationsReceived SalesAllocation[]   @relation("AllocationTarget")
+  allocationsGiven    SalesAllocation[]   @relation("CreditNoteAllocation")
+
+  @@unique([businessId, id])
+  @@unique([businessId, type, number])
+  @@index([businessId, type, status])
+  @@index([businessId, customerId])
+  @@index([businessId, issueDate])
+}
+
+model SalesDocumentLine {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  businessId     String   @db.Uuid
+  documentId     String   @db.Uuid
+  lineNo         Int
+  productId      String   @db.Uuid
+  unitId         String?  @db.Uuid // null = base unit
+  description    String
+  unitName       String // snapshot, e.g. "Carton"
+  unitFactor     Decimal  @default(1) @db.Decimal(14, 3) // snapshot
+  quantity       Decimal  @db.Decimal(14, 3) // in the chosen unit
+  baseQuantity   Decimal  @db.Decimal(14, 3) // quantity x unitFactor; drives stock
+  unitPrice      BigInt // ngwee per chosen unit, as entered (per priceEntryMode)
+  discountAmount BigInt   @default(0) // line discount + share of document discount
+  taxKind        TaxKind // snapshot
+  taxRate        Decimal  @db.Decimal(7, 4) // snapshot
+  netAmount      BigInt
+  taxAmount      BigInt // rounded per line, half-up
+  grossAmount    BigInt
+  unitCost       Decimal? @db.Decimal(18, 4) // COGS per base unit, snapshot at posting
+  originalLineId String?  @db.Uuid // credit note line -> original sale line
+
+  document     SalesDocument       @relation(fields: [businessId, documentId], references: [businessId, id])
+  product      Product             @relation(fields: [businessId, productId], references: [businessId, id])
+  unit         ProductUnit?        @relation(fields: [businessId, unitId], references: [businessId, id], onDelete: Restrict)
+  originalLine SalesDocumentLine?  @relation("ReturnOfLine", fields: [businessId, originalLineId], references: [businessId, id], onDelete: Restrict)
+  returnLines  SalesDocumentLine[] @relation("ReturnOfLine")
+  movements    StockMovement[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, documentId, lineNo])
+}
+
+// Applies a payment or a credit note to an invoice / cash sale.
+// Exactly one of paymentId / creditNoteId is set (CHECK in SQL).
+model SalesAllocation {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  businessId       String    @db.Uuid
+  targetDocumentId String    @db.Uuid
+  paymentId        String?   @db.Uuid
+  creditNoteId     String?   @db.Uuid
+  amount           BigInt
+  createdAt        DateTime  @default(now())
+  voidedAt         DateTime? // set when the payment/credit note is voided
+
+  targetDocument SalesDocument    @relation("AllocationTarget", fields: [businessId, targetDocumentId], references: [businessId, id])
+  creditNote     SalesDocument?   @relation("CreditNoteAllocation", fields: [businessId, creditNoteId], references: [businessId, id], onDelete: Restrict)
+  payment        CustomerPayment? @relation(fields: [businessId, paymentId], references: [businessId, id], onDelete: Restrict)
+
+  @@unique([businessId, id])
+  @@index([businessId, targetDocumentId])
+}
+
+// Money received from (or refunded to) a customer. POS tenders are payments linked to the
+// cash sale with no number; standalone receipts against invoices get an RCT- number.
+model CustomerPayment {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  businessId      String        @db.Uuid
+  number          String?
+  customerId      String        @db.Uuid
+  paymentMethodId String        @db.Uuid
+  moneyAccountId  String        @db.Uuid // snapshot of the method's account
+  tillSessionId   String?       @db.Uuid
+  amount          BigInt // applied amount (excludes change)
+  amountTendered  BigInt? // cash handed over
+  changeGiven     BigInt?
+  feeAmount       BigInt        @default(0)
+  reference       String? // MoMo / bank reference
+  isRefund        Boolean       @default(false)
+  receivedAt      DateTime
+  status          PostingStatus @default(POSTED)
+  createdById     String
+  createdAt       DateTime      @default(now())
+  voidedAt        DateTime?
+  voidedById      String?
+  voidReason      String?
+
+  customer      Customer      @relation(fields: [businessId, customerId], references: [businessId, id])
+  paymentMethod PaymentMethod @relation(fields: [businessId, paymentMethodId], references: [businessId, id])
+  moneyAccount  MoneyAccount  @relation(fields: [businessId, moneyAccountId], references: [businessId, id])
+  tillSession   TillSession?  @relation(fields: [businessId, tillSessionId], references: [businessId, id], onDelete: Restrict)
+
+  allocations SalesAllocation[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, number])
+  @@index([businessId, customerId, receivedAt])
+}
+
+// =============================================================================
+// TILL SESSIONS (CASH-UP)
+// =============================================================================
+
+// One OPEN session per user per location (partial unique index in SQL).
+model TillSession {
+  id                 String            @id @default(uuid(7)) @db.Uuid
+  businessId         String            @db.Uuid
+  number             String
+  locationId         String            @db.Uuid
+  cashMoneyAccountId String            @db.Uuid // the cash drawer
+  status             TillSessionStatus @default(OPEN)
+  openedById         String
+  openedAt           DateTime
+  openingFloat       BigInt
+  closedById         String?
+  closedAt           DateTime?
+  expectedCash       BigInt? // computed at close
+  countedCash        BigInt?
+  variance           BigInt? // counted - expected; posts to Cash Over/Short
+  denominationCounts Json?
+  otherTenderTotals  Json? // cashier-confirmed MoMo/Airtel/card totals
+  closingNote        String?
+  reviewedById       String?
+  reviewedAt         DateTime?
+  reviewNote         String?
+
+  location         Location     @relation(fields: [businessId, locationId], references: [businessId, id])
+  cashMoneyAccount MoneyAccount @relation("TillCashAccount", fields: [businessId, cashMoneyAccountId], references: [businessId, id])
+
+  salesDocuments SalesDocument[]
+  payments       CustomerPayment[]
+  cashEvents     TillCashEvent[]
+  expenses       Expense[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, number])
+  @@index([businessId, openedById, status])
+}
+
+// Cash pay-outs are recorded as Expenses with tillSessionId; this covers drops and top-ups.
+model TillCashEvent {
+  id               String            @id @default(uuid(7)) @db.Uuid
+  businessId       String            @db.Uuid
+  sessionId        String            @db.Uuid
+  type             TillCashEventType
+  amount           BigInt
+  toMoneyAccountId String?           @db.Uuid // cash drop destination (safe / bank)
+  note             String?
+  createdById      String
+  createdAt        DateTime          @default(now())
+
+  session        TillSession   @relation(fields: [businessId, sessionId], references: [businessId, id])
+  toMoneyAccount MoneyAccount? @relation("CashDropDestination", fields: [businessId, toMoneyAccountId], references: [businessId, id], onDelete: Restrict)
+
+  @@unique([businessId, id])
+}
+
+// =============================================================================
+// SUPPLIERS & PURCHASES
+// =============================================================================
+
+model Supplier {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  businessId         String    @db.Uuid
+  name               String
+  phone              String?
+  email              String?
+  tpin               String?
+  address            String?
+  openingBalance     BigInt    @default(0)
+  openingBalanceDate DateTime? @db.Date
+  active             Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  business       Business          @relation(fields: [businessId], references: [id])
+  purchaseOrders PurchaseOrder[]
+  goodsReceipts  GoodsReceipt[]
+  bills          SupplierBill[]
+  payments       SupplierPayment[]
+  journalLines   JournalLine[]
+
+  @@unique([businessId, id])
+  @@index([businessId, name])
+}
+
+model PurchaseOrder {
+  id           String              @id @default(uuid(7)) @db.Uuid
+  businessId   String              @db.Uuid
+  number       String
+  supplierId   String              @db.Uuid
+  locationId   String              @db.Uuid
+  status       PurchaseOrderStatus @default(DRAFT)
+  orderDate    DateTime            @db.Date
+  expectedDate DateTime?           @db.Date
+  notes        String?
+  total        BigInt              @default(0)
+  createdById  String
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  supplier      Supplier            @relation(fields: [businessId, supplierId], references: [businessId, id])
+  location      Location            @relation(fields: [businessId, locationId], references: [businessId, id])
+  lines         PurchaseOrderLine[]
+  goodsReceipts GoodsReceipt[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, number])
+}
+
+model PurchaseOrderLine {
+  id               String  @id @default(uuid(7)) @db.Uuid
+  businessId       String  @db.Uuid
+  purchaseOrderId  String  @db.Uuid
+  productId        String  @db.Uuid
+  unitId           String? @db.Uuid // null = base unit
+  unitName         String
+  unitFactor       Decimal @default(1) @db.Decimal(14, 3)
+  quantity         Decimal @db.Decimal(14, 3) // in the chosen unit
+  baseQuantity     Decimal @db.Decimal(14, 3)
+  unitCost         Decimal @db.Decimal(18, 4) // per chosen unit, excl. VAT
+  quantityReceived Decimal @default(0) @db.Decimal(14, 3) // base units
+
+  purchaseOrder     PurchaseOrder      @relation(fields: [businessId, purchaseOrderId], references: [businessId, id])
+  product           Product            @relation(fields: [businessId, productId], references: [businessId, id])
+  unit              ProductUnit?       @relation(fields: [businessId, unitId], references: [businessId, id], onDelete: Restrict)
+  goodsReceiptLines GoodsReceiptLine[]
+
+  @@unique([businessId, id])
+}
+
+// Posts Dr Inventory / Cr Goods Received Not Billed; the bill clears GRNB.
+model GoodsReceipt {
+  id                String        @id @default(uuid(7)) @db.Uuid
+  businessId        String        @db.Uuid
+  number            String
+  supplierId        String        @db.Uuid
+  locationId        String        @db.Uuid
+  purchaseOrderId   String?       @db.Uuid
+  supplierReference String? // delivery note number
+  receivedAt        DateTime
+  notes             String?
+  status            PostingStatus @default(POSTED)
+  createdById       String
+  createdAt         DateTime      @default(now())
+  voidedAt          DateTime?
+  voidedById        String?
+  voidReason        String?
+
+  supplier      Supplier           @relation(fields: [businessId, supplierId], references: [businessId, id])
+  location      Location           @relation(fields: [businessId, locationId], references: [businessId, id])
+  purchaseOrder PurchaseOrder?     @relation(fields: [businessId, purchaseOrderId], references: [businessId, id], onDelete: Restrict)
+  lines         GoodsReceiptLine[]
+  bills         SupplierBill[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, number])
+}
+
+model GoodsReceiptLine {
+  id                  String  @id @default(uuid(7)) @db.Uuid
+  businessId          String  @db.Uuid
+  goodsReceiptId      String  @db.Uuid
+  productId           String  @db.Uuid
+  purchaseOrderLineId String? @db.Uuid
+  batchId             String? @db.Uuid
+  unitId              String? @db.Uuid // null = base unit
+  unitName            String
+  unitFactor          Decimal @default(1) @db.Decimal(14, 3)
+  quantity            Decimal @db.Decimal(14, 3) // in the chosen unit
+  baseQuantity        Decimal @db.Decimal(14, 3) // drives stock
+  unitCost            Decimal @db.Decimal(18, 4) // per chosen unit, excl. VAT; base cost = unitCost / unitFactor
+
+  goodsReceipt      GoodsReceipt       @relation(fields: [businessId, goodsReceiptId], references: [businessId, id])
+  product           Product            @relation(fields: [businessId, productId], references: [businessId, id])
+  unit              ProductUnit?       @relation(fields: [businessId, unitId], references: [businessId, id], onDelete: Restrict)
+  purchaseOrderLine PurchaseOrderLine? @relation(fields: [businessId, purchaseOrderLineId], references: [businessId, id], onDelete: Restrict)
+  batch             Batch?             @relation(fields: [businessId, batchId], references: [businessId, id], onDelete: Restrict)
+  movements         StockMovement[]
+  billLines         SupplierBillLine[]
+
+  @@unique([businessId, id])
+}
+
+model SupplierBill {
+  id                    String             @id @default(uuid(7)) @db.Uuid
+  businessId            String             @db.Uuid
+  number                String // internal BILL- number
+  supplierInvoiceNumber String?
+  supplierId            String             @db.Uuid
+  goodsReceiptId        String?            @db.Uuid
+  billDate              DateTime           @db.Date
+  dueDate               DateTime?          @db.Date
+  status                SupplierBillStatus @default(POSTED)
+  subtotal              BigInt
+  taxTotal              BigInt
+  total                 BigInt
+  amountPaid            BigInt             @default(0)
+  notes                 String?
+  createdById           String
+  createdAt             DateTime           @default(now())
+  voidedAt              DateTime?
+  voidedById            String?
+  voidReason            String?
+
+  supplier     Supplier                    @relation(fields: [businessId, supplierId], references: [businessId, id])
+  goodsReceipt GoodsReceipt?               @relation(fields: [businessId, goodsReceiptId], references: [businessId, id], onDelete: Restrict)
+  lines        SupplierBillLine[]
+  allocations  SupplierPaymentAllocation[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, number])
+  @@index([businessId, supplierId, status])
+}
+
+// Stock lines reference a GRN line; non-stock lines (services, etc.) post to accountId.
+model SupplierBillLine {
+  id                 String   @id @default(uuid(7)) @db.Uuid
+  businessId         String   @db.Uuid
+  billId             String   @db.Uuid
+  productId          String?  @db.Uuid
+  goodsReceiptLineId String?  @db.Uuid
+  accountId          String?  @db.Uuid
+  unitId             String?  @db.Uuid
+  description        String
+  unitName           String?
+  unitFactor         Decimal  @default(1) @db.Decimal(14, 3)
+  quantity           Decimal  @db.Decimal(14, 3)
+  unitCost           Decimal  @db.Decimal(18, 4)
+  taxKind            TaxKind
+  taxRate            Decimal  @db.Decimal(7, 4)
+  netAmount          BigInt
+  taxAmount          BigInt
+  grossAmount        BigInt
+
+  bill             SupplierBill      @relation(fields: [businessId, billId], references: [businessId, id])
+  product          Product?          @relation(fields: [businessId, productId], references: [businessId, id], onDelete: Restrict)
+  unit             ProductUnit?      @relation(fields: [businessId, unitId], references: [businessId, id], onDelete: Restrict)
+  goodsReceiptLine GoodsReceiptLine? @relation(fields: [businessId, goodsReceiptLineId], references: [businessId, id], onDelete: Restrict)
+  account          LedgerAccount?    @relation(fields: [businessId, accountId], references: [businessId, id], onDelete: Restrict)
+
+  @@unique([businessId, id])
+}
+
+model SupplierPayment {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  businessId      String        @db.Uuid
+  number          String
+  supplierId      String        @db.Uuid
+  paymentMethodId String?       @db.Uuid
+  moneyAccountId  String        @db.Uuid
+  amount          BigInt
+  feeAmount       BigInt        @default(0)
+  reference       String?
+  paidAt          DateTime
+  status          PostingStatus @default(POSTED)
+  createdById     String
+  createdAt       DateTime      @default(now())
+  voidedAt        DateTime?
+  voidedById      String?
+  voidReason      String?
+
+  supplier      Supplier                    @relation(fields: [businessId, supplierId], references: [businessId, id])
+  paymentMethod PaymentMethod?              @relation(fields: [businessId, paymentMethodId], references: [businessId, id], onDelete: Restrict)
+  moneyAccount  MoneyAccount                @relation(fields: [businessId, moneyAccountId], references: [businessId, id])
+  allocations   SupplierPaymentAllocation[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, number])
+}
+
+model SupplierPaymentAllocation {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  businessId String    @db.Uuid
+  paymentId  String    @db.Uuid
+  billId     String    @db.Uuid
+  amount     BigInt
+  createdAt  DateTime  @default(now())
+  voidedAt   DateTime?
+
+  payment SupplierPayment @relation(fields: [businessId, paymentId], references: [businessId, id])
+  bill    SupplierBill    @relation(fields: [businessId, billId], references: [businessId, id])
+
+  @@unique([businessId, id])
+}
+
+// =============================================================================
+// EXPENSES
+// =============================================================================
+
+model ExpenseCategory {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  businessId String  @db.Uuid
+  name       String
+  accountId  String  @db.Uuid // expense ledger account
+  active     Boolean @default(true)
+
+  account           LedgerAccount      @relation(fields: [businessId, accountId], references: [businessId, id])
+  expenses          Expense[]
+  recurringExpenses RecurringExpense[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, name])
+}
+
+model Expense {
+  id                 String        @id @default(uuid(7)) @db.Uuid
+  businessId         String        @db.Uuid
+  number             String
+  categoryId         String        @db.Uuid
+  moneyAccountId     String        @db.Uuid
+  tillSessionId      String?       @db.Uuid // cash paid out of an open till
+  recurringExpenseId String?       @db.Uuid
+  receiptFileId      String?       @db.Uuid
+  payee              String?
+  description        String?
+  amount             BigInt // gross amount paid
+  taxAmount          BigInt        @default(0) // claimable input VAT
+  expenseDate        DateTime      @db.Date
+  status             PostingStatus @default(POSTED)
+  createdById        String
+  createdAt          DateTime      @default(now())
+  voidedAt           DateTime?
+  voidedById         String?
+  voidReason         String?
+
+  category         ExpenseCategory   @relation(fields: [businessId, categoryId], references: [businessId, id])
+  moneyAccount     MoneyAccount      @relation(fields: [businessId, moneyAccountId], references: [businessId, id])
+  tillSession      TillSession?      @relation(fields: [businessId, tillSessionId], references: [businessId, id], onDelete: Restrict)
+  recurringExpense RecurringExpense? @relation(fields: [businessId, recurringExpenseId], references: [businessId, id], onDelete: Restrict)
+  receiptFile      StoredFile?       @relation(fields: [businessId, receiptFileId], references: [businessId, id], onDelete: Restrict)
+
+  @@unique([businessId, id])
+  @@unique([businessId, number])
+  @@index([businessId, expenseDate])
+}
+
+model RecurringExpense {
+  id             String             @id @default(uuid(7)) @db.Uuid
+  businessId     String             @db.Uuid
+  categoryId     String             @db.Uuid
+  moneyAccountId String             @db.Uuid
+  description    String
+  payee          String?
+  amount         BigInt
+  taxAmount      BigInt             @default(0)
+  interval       RecurrenceInterval
+  dayOfMonth     Int? // MONTHLY
+  nextRunDate    DateTime           @db.Date
+  active         Boolean            @default(true)
+  createdById    String
+  createdAt      DateTime           @default(now())
+
+  category     ExpenseCategory @relation(fields: [businessId, categoryId], references: [businessId, id])
+  moneyAccount MoneyAccount    @relation(fields: [businessId, moneyAccountId], references: [businessId, id])
+  expenses     Expense[]
+
+  @@unique([businessId, id])
+  @@index([nextRunDate, active])
+}
+
+// =============================================================================
+// ACCOUNTING
+// =============================================================================
+
+model LedgerAccount {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  businessId String         @db.Uuid
+  code       String // e.g. "1000"
+  name       String
+  type       AccountType
+  systemKey  SystemAccount? // set on seeded accounts the posting engine relies on
+  isSystem   Boolean        @default(false) // cannot be deleted/retyped
+  active     Boolean        @default(true)
+  createdAt  DateTime       @default(now())
+
+  business          Business           @relation(fields: [businessId], references: [id])
+  journalLines      JournalLine[]
+  moneyAccount      MoneyAccount?
+  expenseCategories ExpenseCategory[]
+  supplierBillLines SupplierBillLine[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, code])
+  @@unique([businessId, systemKey])
+}
+
+// Cash drawers, MoMo/Airtel wallets, bank accounts. Each has its own ledger account,
+// so balances come straight from the journal.
+model MoneyAccount {
+  id              String           @id @default(uuid(7)) @db.Uuid
+  businessId      String           @db.Uuid
+  name            String
+  kind            MoneyAccountKind
+  ledgerAccountId String           @db.Uuid
+  locationId      String?          @db.Uuid // e.g. a shop's cash drawer
+  accountNumber   String? // wallet number / bank account (display only)
+  active          Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+
+  ledgerAccount LedgerAccount @relation(fields: [businessId, ledgerAccountId], references: [businessId, id])
+  location      Location?     @relation(fields: [businessId, locationId], references: [businessId, id], onDelete: Restrict)
+
+  paymentMethods     PaymentMethod[]
+  customerPayments   CustomerPayment[]
+  supplierPayments   SupplierPayment[]
+  expenses           Expense[]
+  recurringExpenses  RecurringExpense[]
+  tillSessions       TillSession[]       @relation("TillCashAccount")
+  cashDrops          TillCashEvent[]     @relation("CashDropDestination")
+  transfersOut       MoneyTransfer[]     @relation("MoneyTransferFrom")
+  transfersIn        MoneyTransfer[]     @relation("MoneyTransferTo")
+  equityTransactions EquityTransaction[]
+  reconciliations    Reconciliation[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, ledgerAccountId])
+}
+
+model PaymentMethod {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  businessId     String   @db.Uuid
+  name           String // "Cash", "MTN MoMo", "Zamtel Kwacha"...
+  moneyAccountId String   @db.Uuid
+  isCash         Boolean  @default(false) // enables change-due and till tracking
+  feePercent     Decimal  @default(0) @db.Decimal(5, 2)
+  active         Boolean  @default(true)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  moneyAccount     MoneyAccount      @relation(fields: [businessId, moneyAccountId], references: [businessId, id])
+  customerPayments CustomerPayment[]
+  supplierPayments SupplierPayment[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, name])
+}
+
+model MoneyTransfer {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  businessId    String        @db.Uuid
+  number        String
+  fromAccountId String        @db.Uuid
+  toAccountId   String        @db.Uuid
+  amount        BigInt
+  feeAmount     BigInt        @default(0)
+  transferDate  DateTime      @db.Date
+  note          String?
+  status        PostingStatus @default(POSTED)
+  createdById   String
+  createdAt     DateTime      @default(now())
+  voidedAt      DateTime?
+  voidedById    String?
+  voidReason    String?
+
+  fromAccount MoneyAccount @relation("MoneyTransferFrom", fields: [businessId, fromAccountId], references: [businessId, id])
+  toAccount   MoneyAccount @relation("MoneyTransferTo", fields: [businessId, toAccountId], references: [businessId, id])
+
+  @@unique([businessId, id])
+  @@unique([businessId, number])
+}
+
+model EquityTransaction {
+  id              String                @id @default(uuid(7)) @db.Uuid
+  businessId      String                @db.Uuid
+  number          String
+  type            EquityTransactionType
+  moneyAccountId  String                @db.Uuid
+  amount          BigInt
+  transactionDate DateTime              @db.Date
+  note            String?
+  status          PostingStatus         @default(POSTED)
+  createdById     String
+  createdAt       DateTime              @default(now())
+  voidedAt        DateTime?
+  voidedById      String?
+  voidReason      String?
+
+  moneyAccount MoneyAccount @relation(fields: [businessId, moneyAccountId], references: [businessId, id])
+
+  @@unique([businessId, id])
+  @@unique([businessId, number])
+}
+
+// Immutable once posted. Voids create a reversing entry (reversesEntryId).
+// Balance (sum debit = sum credit) enforced by a deferred constraint trigger in SQL.
+model JournalEntry {
+  id              String            @id @default(uuid(7)) @db.Uuid
+  businessId      String            @db.Uuid
+  number          String
+  entryDate       DateTime          @db.Date
+  sourceType      JournalSourceType
+  sourceId        String?           @db.Uuid // id of the originating document
+  description     String
+  isManual        Boolean           @default(false)
+  reversesEntryId String?           @db.Uuid
+  createdById     String
+  createdAt       DateTime          @default(now())
+
+  business      Business       @relation(fields: [businessId], references: [id])
+  reversesEntry JournalEntry?  @relation("JournalReversal", fields: [businessId, reversesEntryId], references: [businessId, id], onDelete: Restrict)
+  reversedBy    JournalEntry[] @relation("JournalReversal")
+  lines         JournalLine[]
+  closedYear    FinancialYear?
+
+  @@unique([businessId, id])
+  @@unique([businessId, number])
+  @@index([businessId, entryDate])
+  @@index([businessId, sourceType, sourceId])
+}
+
+// debit >= 0, credit >= 0, exactly one non-zero (CHECK in SQL).
+model JournalLine {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  businessId       String    @db.Uuid
+  entryId          String    @db.Uuid
+  accountId        String    @db.Uuid
+  debit            BigInt    @default(0)
+  credit           BigInt    @default(0)
+  description      String?
+  customerId       String?   @db.Uuid // sub-ledger tag for AR
+  supplierId       String?   @db.Uuid // sub-ledger tag for AP
+  locationId       String?   @db.Uuid // for reports by location
+  reconciliationId String?   @db.Uuid
+  reconciledAt     DateTime?
+
+  entry          JournalEntry    @relation(fields: [businessId, entryId], references: [businessId, id])
+  account        LedgerAccount   @relation(fields: [businessId, accountId], references: [businessId, id])
+  customer       Customer?       @relation(fields: [businessId, customerId], references: [businessId, id], onDelete: Restrict)
+  supplier       Supplier?       @relation(fields: [businessId, supplierId], references: [businessId, id], onDelete: Restrict)
+  location       Location?       @relation(fields: [businessId, locationId], references: [businessId, id], onDelete: Restrict)
+  reconciliation Reconciliation? @relation(fields: [businessId, reconciliationId], references: [businessId, id], onDelete: Restrict)
+
+  @@unique([businessId, id])
+  @@index([businessId, accountId])
+  @@index([businessId, customerId])
+  @@index([businessId, supplierId])
+}
+
+model Reconciliation {
+  id               String               @id @default(uuid(7)) @db.Uuid
+  businessId       String               @db.Uuid
+  moneyAccountId   String               @db.Uuid
+  statementDate    DateTime             @db.Date
+  statementBalance BigInt
+  status           ReconciliationStatus @default(IN_PROGRESS)
+  completedById    String?
+  completedAt      DateTime?
+  createdAt        DateTime             @default(now())
+
+  moneyAccount MoneyAccount  @relation(fields: [businessId, moneyAccountId], references: [businessId, id])
+  lines        JournalLine[]
+
+  @@unique([businessId, id])
+}
+
+model FinancialYear {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  businessId     String    @db.Uuid
+  startDate      DateTime  @db.Date
+  endDate        DateTime  @db.Date
+  closedAt       DateTime?
+  closedById     String?
+  closingEntryId String?   @db.Uuid
+
+  business     Business      @relation(fields: [businessId], references: [id])
+  closingEntry JournalEntry? @relation(fields: [businessId, closingEntryId], references: [businessId, id], onDelete: Restrict)
+
+  @@unique([businessId, id])
+  @@unique([businessId, startDate])
+  @@unique([businessId, closingEntryId])
+}
+
+// =============================================================================
+// PLATFORM: SUBSCRIPTIONS, BILLING, SUPER-ADMIN
+// (accessed through the platform service with a separate DB role; not tenant-RLS'd,
+// except Subscription which tenants can read)
+// =============================================================================
+
+// --- Pricing catalogue (all editable by platform admin) ---
+// Monthly price = bundle price (or sum of chosen module prices) for the business's size tier
+//               + add-on modules not in the bundle + extra users x tier's extra-user price.
+// Term total    = monthly x months, less the term's prepayment discount, less any manual discount.
+
+model PlatformModule {
+  code        ModuleCode   @id
+  name        String
+  description String?
+  isCore      Boolean      @default(false) // always included, never charged
+  requires    ModuleCode[] // e.g. PURCHASES requires INVENTORY
+  active      Boolean      @default(true)
+  sortOrder   Int          @default(0)
+
+  prices              ModulePrice[]
+  bundleModules       BundleModule[]
+  subscriptionModules SubscriptionModule[]
+}
+
+// Business size tier: sets included users/locations and which price list applies.
+model SizeTier {
+  id                    String   @id @default(uuid(7)) @db.Uuid
+  code                  String   @unique // "micro", "small", "medium"
+  name                  String
+  description           String?
+  includedUsers         Int? // null = unlimited
+  includedLocations     Int?
+  extraUserPriceMonthly BigInt? // ngwee; null = extra users not sold, move up a tier
+  active                Boolean  @default(true)
+  sortOrder             Int      @default(0)
+  createdAt             DateTime @default(now())
+
+  modulePrices  ModulePrice[]
+  bundlePrices  BundlePrice[]
+  subscriptions Subscription[]
+}
+
+model ModulePrice {
+  id            String     @id @default(uuid(7)) @db.Uuid
+  moduleCode    ModuleCode
+  tierId        String     @db.Uuid
+  priceMonthly  BigInt // ngwee
+  effectiveFrom DateTime   @default(now())
+
+  module PlatformModule @relation(fields: [moduleCode], references: [code])
+  tier   SizeTier       @relation(fields: [tierId], references: [id])
+
+  @@unique([moduleCode, tierId, effectiveFrom])
+}
+
+model Bundle {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  code        String   @unique // "retail-starter", "full-erp"
+  name        String
+  description String?
+  active      Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  modules       BundleModule[]
+  prices        BundlePrice[]
+  subscriptions Subscription[]
+}
+
+model BundleModule {
+  bundleId   String     @db.Uuid
+  moduleCode ModuleCode
+
+  bundle Bundle         @relation(fields: [bundleId], references: [id])
+  module PlatformModule @relation(fields: [moduleCode], references: [code])
+
+  @@id([bundleId, moduleCode])
+}
+
+model BundlePrice {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  bundleId      String   @db.Uuid
+  tierId        String   @db.Uuid
+  priceMonthly  BigInt // ngwee
+  effectiveFrom DateTime @default(now())
+
+  bundle Bundle   @relation(fields: [bundleId], references: [id])
+  tier   SizeTier @relation(fields: [tierId], references: [id])
+
+  @@unique([bundleId, tierId, effectiveFrom])
+}
+
+// Prepayment terms: 1, 3, 6, 12 months, each with its discount.
+model BillingTerm {
+  months          Int     @id
+  discountPercent Decimal @default(0) @db.Decimal(5, 2)
+  active          Boolean @default(true)
+
+  subscriptions Subscription[]
+}
+
+// --- Per-business subscription ---
+
+model Subscription {
+  id                    String             @id @default(uuid(7)) @db.Uuid
+  businessId            String             @unique @db.Uuid
+  tierId                String             @db.Uuid
+  bundleId              String?            @db.Uuid // null = modules chosen individually
+  termMonths            Int                @default(1)
+  extraUsers            Int                @default(0)
+  status                SubscriptionStatus @default(TRIALING)
+  trialEndsAt           DateTime?
+  currentPeriodStart    DateTime?
+  currentPeriodEnd      DateTime?
+  graceEndsAt           DateTime?
+  manualDiscountPercent Decimal?           @db.Decimal(5, 2) // set by platform admin
+  manualDiscountReason  String?
+  scheduledChange       Json? // downgrade (tier/modules/term) applied at next renewal
+  suspendedAt           DateTime?
+  suspendedReason       String?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  business  Business               @relation(fields: [businessId], references: [id])
+  tier      SizeTier               @relation(fields: [tierId], references: [id])
+  bundle    Bundle?                @relation(fields: [bundleId], references: [id])
+  term      BillingTerm            @relation(fields: [termMonths], references: [months])
+  modules   SubscriptionModule[]
+  invoices  SubscriptionInvoice[]
+  payments  SubscriptionPayment[]
+  reminders SubscriptionReminder[]
+
+  @@index([status, currentPeriodEnd])
+}
+
+// Modules the business can use right now (core + bundle + add-ons, or all during trial).
+// requireModule(ctx, code) checks this table on the server.
+model SubscriptionModule {
+  subscriptionId String                   @db.Uuid
+  moduleCode     ModuleCode
+  source         SubscriptionModuleSource
+  addedAt        DateTime                 @default(now())
+
+  subscription Subscription   @relation(fields: [subscriptionId], references: [id])
+  module       PlatformModule @relation(fields: [moduleCode], references: [code])
+
+  @@id([subscriptionId, moduleCode])
+}
+
+model SubscriptionInvoice {
+  id             String                    @id @default(uuid(7)) @db.Uuid
+  subscriptionId String                    @db.Uuid
+  number         String                    @unique
+  periodStart    DateTime
+  periodEnd      DateTime
+  termMonths     Int
+  subtotal       BigInt
+  discountTotal  BigInt                    @default(0)
+  taxAmount      BigInt                    @default(0) // VAT charged by Prisink, if registered
+  total          BigInt
+  status         SubscriptionInvoiceStatus @default(OPEN)
+  dueAt          DateTime
+  paidAt         DateTime?
+  createdAt      DateTime                  @default(now())
+
+  subscription Subscription              @relation(fields: [subscriptionId], references: [id])
+  lines        SubscriptionInvoiceLine[]
+  payments     SubscriptionPayment[]
+}
+
+// Price snapshot: later catalogue changes never alter an issued invoice.
+model SubscriptionInvoiceLine {
+  id          String                      @id @default(uuid(7)) @db.Uuid
+  invoiceId   String                      @db.Uuid
+  kind        SubscriptionInvoiceLineKind
+  description String
+  quantity    Int                         @default(1)
+  unitAmount  BigInt // ngwee per month
+  months      Int
+  amount      BigInt // negative for discounts and credits
+
+  invoice SubscriptionInvoice @relation(fields: [invoiceId], references: [id])
+}
+
+model SubscriptionPayment {
+  id                String                @id @default(uuid(7)) @db.Uuid
+  subscriptionId    String                @db.Uuid
+  invoiceId         String?               @db.Uuid
+  provider          String // "mock", aggregator name, or "manual"
+  providerReference String?
+  channel           PaymentChannel
+  amount            BigInt
+  status            ProviderPaymentStatus @default(PENDING)
+  payerPhone        String?
+  initiatedById     String? // tenant user or platform admin (manual payment)
+  rawResponse       Json?
+  confirmedAt       DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  subscription Subscription         @relation(fields: [subscriptionId], references: [id])
+  invoice      SubscriptionInvoice? @relation(fields: [invoiceId], references: [id])
+
+  @@unique([provider, providerReference])
+  @@index([status, createdAt]) // reconciliation job for missed webhooks
+}
+
+model SubscriptionReminder {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  subscriptionId String       @db.Uuid
+  kind           String // "expiry_7d", "expiry_3d", "expiry_1d", "grace_started"...
+  periodEnd      DateTime
+  sentAt         DateTime     @default(now())
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id])
+
+  @@unique([subscriptionId, kind, periodEnd])
+}
+
+model WebhookEvent {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  provider       String
+  eventId        String
+  signatureValid Boolean
+  payload        Json
+  receivedAt     DateTime  @default(now())
+  processedAt    DateTime?
+  error          String?
+
+  @@unique([provider, eventId])
+}
+
+model PlatformAdmin {
+  userId    String   @id
+  createdAt DateTime @default(now())
+
+  user         User                @relation(fields: [userId], references: [id])
+  accessGrants TenantAccessGrant[]
+}
+
+// Explicit, time-limited super-admin access to one tenant. Mirrored into the tenant's AuditLog.
+model TenantAccessGrant {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  adminUserId String
+  businessId  String    @db.Uuid
+  reason      String
+  grantedAt   DateTime  @default(now())
+  expiresAt   DateTime
+  revokedAt   DateTime?
+
+  admin    PlatformAdmin @relation(fields: [adminUserId], references: [userId])
+  business Business      @relation(fields: [businessId], references: [id])
+
+  @@index([businessId, expiresAt])
+}
